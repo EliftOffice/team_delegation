@@ -3,12 +3,47 @@ import React, { useState, useRef } from 'react';
 // Replace string below with the Google Apps Script Web App URL
 const GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxk9xj8ZYWJ6gW3ZWQ06HbQmimXsn_0LhKaWqaaMih0j7QfkROh74esGi1fOghPtxu1ag/exec";
 
-const EMPLOYEES = ["Hanna", "Rancy", "Prisk", "Vikas", "Prasanna", "Raviteja", "Naga Sai", "Sai", "Team"];
+const DEFAULT_EMPLOYEES = ["Hanna", "Rancy", "Prisk", "Vikas", "Prasanna", "Raviteja", "Naga Sai", "Sai", "Team"];
+const OTHER_OPTION = "➕ Add New Person...";
 
 function App() {
-  const [employee, setEmployee] = useState(EMPLOYEES[0]);
+  const [employees, setEmployees] = useState(() => {
+    try {
+      const saved = localStorage.getItem('poster_employees');
+      return saved ? JSON.parse(saved) : DEFAULT_EMPLOYEES;
+    } catch {
+      return DEFAULT_EMPLOYEES;
+    }
+  });
+
+  const [employee, setEmployee] = useState(() => {
+    try {
+      const saved = localStorage.getItem('poster_employees');
+      const list = saved ? JSON.parse(saved) : DEFAULT_EMPLOYEES;
+      return list[0] || OTHER_OPTION;
+    } catch {
+      return DEFAULT_EMPLOYEES[0];
+    }
+  });
+
+  const [customName, setCustomName] = useState('');
   const [file, setFile] = useState(null);
   const [preview, setPreview] = useState(null);
+
+  const handleRemoveDesigner = () => {
+    if (!employee || employee === OTHER_OPTION) return;
+    const confirmDelete = window.confirm(`Remove "${employee}" from the designer list?`);
+    if (confirmDelete) {
+      const updated = employees.filter(name => name !== employee);
+      setEmployees(updated);
+      try {
+        localStorage.setItem('poster_employees', JSON.stringify(updated));
+      } catch (err) {
+        console.error('Could not save to localStorage:', err);
+      }
+      setEmployee(updated.length > 0 ? updated[0] : OTHER_OPTION);
+    }
+  };
   const [status, setStatus] = useState('idle'); // idle, loading, success, error
   const [message, setMessage] = useState('');
   const [isDragActive, setIsDragActive] = useState(false);
@@ -87,40 +122,72 @@ function App() {
       return;
     }
 
+    const finalName = employee === OTHER_OPTION ? customName.trim() : employee;
+    if (!finalName) {
+      setStatus('error');
+      setMessage('Please enter your name.');
+      return;
+    }
+
     setStatus('loading');
 
     try {
       const base64Str = await getBase64(file);
       const payload = {
-        employeeName: employee,
+        employeeName: finalName,
         fileBase64: base64Str,
         mimeType: file.type,
-        fileName: `${employee}_${Date.now()}_${file.name}`
+        fileName: `${finalName}_${Date.now()}_${file.name}`
       };
 
       const response = await fetch(GOOGLE_SCRIPT_URL, {
         method: 'POST',
-        redirect: 'follow',
+        redirect: 'follow', // Important for Google Apps Script
         headers: {
           'Content-Type': 'text/plain;charset=utf-8',
+          // GAS requires plain text to avoid CORS Preflight failure limits in some cases.
         },
         body: JSON.stringify(payload)
       });
 
-      const result = await response.json();
+      if (!response.ok) {
+        throw new Error(`Server returned HTTP ${response.status}`);
+      }
+
+      const text = await response.text();
+      let result;
+      try {
+        result = JSON.parse(text);
+      } catch (parseErr) {
+        throw new Error('Invalid response from server. Ensure your Google Apps Script is deployed with access set to "Anyone".');
+      }
 
       if (result.status === 'success') {
         setStatus('success');
         setMessage('Posted successfully! Your count has been updated.');
         removeFile();
+        if (employee === OTHER_OPTION) {
+          const trimmed = customName.trim();
+          if (!employees.includes(trimmed)) {
+            const updated = [...employees, trimmed];
+            setEmployees(updated);
+            try {
+              localStorage.setItem('poster_employees', JSON.stringify(updated));
+            } catch (err) {
+              console.error('Could not save to localStorage:', err);
+            }
+          }
+          setEmployee(trimmed);
+          setCustomName('');
+        }
       } else {
         setStatus('error');
         setMessage(result.message || 'Error uploading file.');
       }
     } catch (error) {
-      console.error(error);
+      console.error('Upload error:', error);
       setStatus('error');
-      setMessage('An error occurred during upload. Check console for details.');
+      setMessage(error.message ? `Upload failed: ${error.message}` : 'An error occurred during upload. Check console for details.');
     }
   };
 
@@ -134,16 +201,62 @@ function App() {
       <form onSubmit={handleSubmit}>
         <div className="form-group">
           <label htmlFor="employee">Select Designer</label>
-          <select
-            id="employee"
-            className="form-select"
-            value={employee}
-            onChange={(e) => setEmployee(e.target.value)}
-          >
-            {EMPLOYEES.map(emp => (
-              <option key={emp} value={emp}>{emp}</option>
-            ))}
-          </select>
+          <div className="input-group-row">
+            <select
+              id="employee"
+              className="form-select"
+              value={employee}
+              onChange={(e) => setEmployee(e.target.value)}
+              style={{ flex: 1 }}
+            >
+              {employees.map(emp => (
+                <option key={emp} value={emp}>{emp}</option>
+              ))}
+              <option value={OTHER_OPTION}>{OTHER_OPTION}</option>
+            </select>
+
+            {employee !== OTHER_OPTION && (
+              <button
+                type="button"
+                className="remove-designer-btn"
+                onClick={handleRemoveDesigner}
+                title={`Remove "${employee}" from list`}
+                aria-label={`Remove ${employee}`}
+              >
+                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" width="20" height="20">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            )}
+          </div>
+
+          {employee === OTHER_OPTION && (
+            <div className="input-group-row" style={{ marginTop: '0.5rem' }}>
+              <input
+                type="text"
+                className="form-input"
+                placeholder="Type new designer name..."
+                value={customName}
+                onChange={(e) => setCustomName(e.target.value)}
+                autoFocus
+                style={{ flex: 1 }}
+              />
+              <button
+                type="button"
+                className="remove-designer-btn"
+                onClick={() => {
+                  setEmployee(employees[0] || OTHER_OPTION);
+                  setCustomName('');
+                }}
+                title="Cancel adding new person"
+                aria-label="Cancel"
+              >
+                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" width="20" height="20">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="form-group">
@@ -164,7 +277,7 @@ function App() {
                 onChange={handleChange}
               />
               <div className="upload-icon">
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
                 </svg>
               </div>
@@ -177,7 +290,7 @@ function App() {
                 {preview && <img src={preview} alt="Preview" className="preview-thumb" />}
                 <span className="preview-name">{file.name}</span>
               </div>
-              <button type="button" className="remove-btn" onClick={removeFile}>
+              <button type="button" className="remove-btn" onClick={removeFile} aria-label="Remove file">
                 <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" width="20" height="20">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
                 </svg>
