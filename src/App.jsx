@@ -9,7 +9,7 @@ const OTHER_OPTION = "➕ Add New Person...";
 function App() {
   const [employees, setEmployees] = useState(() => {
     try {
-      const saved = localStorage.getItem('poster_employees');
+      const saved =  localStorage.getItem('poster_employees');
       return saved ? JSON.parse(saved) : DEFAULT_EMPLOYEES;
     } catch {
       return DEFAULT_EMPLOYEES;
